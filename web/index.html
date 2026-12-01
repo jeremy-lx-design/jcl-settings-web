@@ -58,12 +58,13 @@ select{appearance:none;padding-right:30px;max-width:220px;background:var(--field
 .b{border:0;border-radius:9px;height:36px;padding:0 16px;font-weight:550;cursor:pointer;background:none}
 .b.p{background:var(--acc);color:#fff}
 .b:disabled{opacity:.45;cursor:default}
+#nd{height:30px;border-radius:99px;font-size:13px;color:var(--mut);padding:0 28px 0 12px;margin-bottom:10px;background-position:right 10px center;max-width:100%}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <div class="w">
-<header><h1 id="h">Settings</h1><p id="i"></p><span class="pill" id="l" hidden>Read-only. Set a web password to change everything.</span></header>
+<header><select id="nd" aria-label="Node" hidden></select><h1 id="h">Settings</h1><p id="i"></p><span class="pill" id="l" hidden>Read-only. Set a web password to change everything and reach the other nodes.</span></header>
 <form id="f" autocomplete="off"><p class="msg">Loading…</p></form>
 </div>
 <div id="bar"><span id="m"></span><button type="button" class="b" id="rv">Discard</button><button class="b p" id="sv" form="f">Save</button></div>
@@ -71,17 +72,43 @@ select{appearance:none;padding-right:30px;max-width:220px;background:var(--field
 const d=document,g=x=>d.getElementById(x),F=g('f'),B=g('bar'),M=g('m'),SV=g('sv'),RV=g('rv'),
 $=(t,c,x)=>{const e=d.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e},
 sl=t=>new Promise(r=>setTimeout(r,t));
-let D,ch=new Map,bad=new Set,busy=0,tm;
+let D,ch=new Map,bad=new Set,busy=0,tm,N=location.hash.slice(1),L='',me='',meName='';
+const api=()=>'api'+(N?'?n='+N:''),NS=g('nd');
 
-async function load(){
-  try{const r=await fetch('api',{cache:'no-store'});if(!r.ok)throw 0;D=await r.json();draw()}
-  catch(e){const p=$('div','msg',"Can't reach the device."),b=$('button','b p','Retry');b.type='button';b.onclick=load;p.append($('br'),b);F.replaceChildren(p)}
+// quiet: a refresh while the page is open; only redraws when something changed and nobody is typing
+async function load(quiet){
+  try{
+    const r=await fetch(api(),{cache:'no-store'}),t=await r.text();
+    if(!r.ok)throw t||0;
+    if(quiet&&(t==L||ch.size||busy||F.contains(d.activeElement)))return;
+    L=t;D=JSON.parse(t);draw();
+  }catch(e){
+    if(quiet)return;
+    const p=$('div','msg',typeof e=='string'?e:"Can't reach the device."),b=$('button','b p','Retry');
+    b.type='button';b.onclick=()=>load();p.append($('br'),b);F.replaceChildren(p);
+  }
 }
+
+async function nodes(){
+  try{
+    const j=await(await fetch('api/nodes',{cache:'no-store'})).json(),l=[{id:j.self,name:j.name+' (this node)'},...j.peers];
+    me=j.self;meName=j.name;
+    if(N&&!l.some(p=>p.id==N))l.push({id:N,name:N});
+    NS.replaceChildren(...l.map(p=>{const o=$('option',0,p.name);o.value=p.id;return o}));
+    NS.value=N||me;NS.hidden=!j.remote||l.length<2;
+  }catch(e){}
+}
+NS.onchange=()=>{
+  if(ch.size&&!confirm('Discard your changes?')){NS.value=N||me;return}
+  N=NS.value==me?'':NS.value;history.replaceState(0,'','#'+N);ch.clear();bar();L='';
+  g('h').textContent=NS.selectedOptions[0].text.replace(' (this node)','');g('i').textContent='';g('l').hidden=true;
+  F.replaceChildren($('p','msg','Loading…'));load();
+};
 
 function draw(){
   ch.clear();bad.clear();
   d.title=g('h').textContent=D.name;
-  g('i').textContent=Object.entries(D.info||{}).map(e=>e.join(' ')).join(' · ');
+  g('i').textContent=[...(N&&meName?['Through '+meName]:[]),...Object.entries(D.info||{}).map(e=>e.join(' '))].join(' · ');
   g('l').hidden=!D.lock;
   const gs=new Map;
   for(const s of D.s){gs.has(s.g)||gs.set(s.g,[]);gs.get(s.g).push(s)}
@@ -143,7 +170,7 @@ function bar(m,k){
 
 async function back(){
   await sl(2500);
-  for(let k=0;k<40;k++){try{if((await fetch('api',{cache:'no-store'})).ok)return}catch(e){}await sl(1500)}
+  for(let k=0;k<40;k++){try{if((await fetch(api(),{cache:'no-store'})).ok)return}catch(e){}await sl(1500)}
 }
 
 F.onsubmit=async e=>{
@@ -152,7 +179,7 @@ F.onsubmit=async e=>{
   busy=1;bar('Saving…','wait');
   let m='Saved',k='ok';
   try{
-    const r=await fetch('api',{method:'POST',headers:{'X-Jcl':'1'},body:new URLSearchParams([...ch])}),t=await r.text();
+    const r=await fetch(api(),{method:'POST',headers:{'X-Jcl':'1'},body:new URLSearchParams([...ch])}),t=await r.text();
     if(!r.ok)throw t||r.statusText;
     if(JSON.parse(t).reboot){ch.clear();bar('Saved. Restarting…','wait');await back();m='Saved. Back online'}
     await load();
@@ -160,8 +187,10 @@ F.onsubmit=async e=>{
   busy=0;bar(m,k);
 };
 RV.onclick=draw;
-d.onvisibilitychange=()=>{if(!d.hidden&&!ch.size&&!busy)load()};
-load();
+d.onvisibilitychange=()=>{if(!d.hidden){load(1);nodes()}};
+setInterval(()=>{if(!d.hidden)load(1)},5000);
+setInterval(()=>{if(!d.hidden)nodes()},20000);
+load();nodes();
 </script>
 </body>
 </html>

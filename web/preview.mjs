@@ -1,5 +1,6 @@
 // Preview the page without a device: node web/preview.mjs [port]
-// Serves index.html and a fake /api with the same format as the firmware.
+// Serves index.html and a fake /api with the same format as the firmware,
+// for this node and two others (one of them doesn't answer).
 // LOCK=1 previews the no-password (read-only) mode.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -23,15 +24,25 @@ const S = [
   { k: 'timeout', l: 'Screen off after', g: 'Display', t: 1, u: 's', n: 0, x: 3600, z: 'Never', v: 30, lan: 1 },
   { k: 'orient', l: 'Orientation', g: 'Display', t: 3, n: 0, o: ['Normal', 'Flipped'], v: 0, lan: 1 },
 ];
-const secret = {};
+const SELF = 'a1b2c3d4e5f6';
+const nodes = {
+  [SELF]: { S, ip: '10.0.0.41' },
+  '0a0b0c0d0e0f': { S: structuredClone(S), ip: '10.0.0.42' },
+};
+nodes['0a0b0c0d0e0f'].S[0].v = 'hall-2';
+nodes['0a0b0c0d0e0f'].S[8].v = false;
+const peers = [{ id: '0a0b0c0d0e0f', name: 'hall-2' }, { id: '0c0c0c0c0c0c', name: 'stage-3' }];
 let down = 0;
 
-const api = () => JSON.stringify({
-  name: S[0].v, lock, info: { Firmware: '1.4.2', IP: '10.0.0.41' },
-  s: S.map(({ lan, ...s }) => ({ ...s, f: (s.f || 0) | (lock && !lan ? 4 : 0) })),
-});
+const api = (id) => {
+  const n = nodes[id], remote = id !== SELF;
+  return JSON.stringify({
+    node: id, name: n.S[0].v, lock: lock && !remote, info: { Firmware: '1.4.2', IP: n.ip },
+    s: n.S.map(({ lan, ...s }) => ({ ...s, f: (s.f || 0) | (lock && !lan && !remote ? 4 : 0) })),
+  });
+};
 
-function set(body) {
+function set(S, body, lock) {
   let reboot = false;
   const next = new Map();
   for (const [k, v] of new URLSearchParams(body)) {
@@ -53,15 +64,20 @@ function set(body) {
 
 createServer((q, r) => {
   if (Date.now() < down) return q.socket.destroy();
-  if (q.url === '/') return r.writeHead(200, { 'content-type': 'text/html' }).end(readFileSync(new URL('index.html', import.meta.url)));
-  if (q.url !== '/api') return r.writeHead(404).end();
-  if (q.method === 'GET') return r.writeHead(200, { 'content-type': 'application/json' }).end(api());
+  const u = new URL(q.url, 'http://x'), id = u.searchParams.get('n') || SELF;
+  if (u.pathname === '/') return r.writeHead(200, { 'content-type': 'text/html' }).end(readFileSync(new URL('index.html', import.meta.url)));
+  if (u.pathname === '/api/nodes') return r.writeHead(200, { 'content-type': 'application/json' })
+    .end(JSON.stringify({ self: SELF, name: S[0].v, remote: !lock, peers: lock ? [] : peers.map(p => ({ ...p, name: nodes[p.id]?.S[0].v || p.name })) }));
+  if (u.pathname !== '/api') return r.writeHead(404).end();
+  if (id !== SELF && lock) return r.writeHead(403).end('Set a web password on this node to reach the others');
+  if (!nodes[id]) return setTimeout(() => r.writeHead(502).end('No answer from stage-3'), 1500);
+  if (q.method === 'GET') return setTimeout(() => r.writeHead(200, { 'content-type': 'application/json' }).end(api(id)), id === SELF ? 0 : 250);
   if (!q.headers['x-jcl']) return r.writeHead(403).end('X-Jcl header expected');
   let b = '';
   q.on('data', c => b += c).on('end', () => setTimeout(() => {
-    const out = set(b);
+    const out = set(nodes[id].S, b, lock && id === SELF);
     if (typeof out === 'string') return r.writeHead(400, { 'content-type': 'text/plain' }).end(out);
     r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
-    if (out.reboot) down = Date.now() + 4000;
+    if (out.reboot && id === SELF) down = Date.now() + 4000;
   }, 300));
 }).listen(port, () => console.log(`http://localhost:${port}/${lock ? ' (read-only)' : ''}`));
