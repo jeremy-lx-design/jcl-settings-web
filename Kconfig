@@ -1,0 +1,27 @@
+menu "jcl settings web"
+
+    config JCL_SETTINGS_WEB_BUF
+        int "Request / response buffer (bytes)"
+        range 256 8192
+        default 1024
+        help
+            One static buffer for a POST body (all changes sent at once) and
+            for building responses (sent in chunks). One setting, with its
+            value and option names, must fit.
+
+    config JCL_SETTINGS_WEB_STACK
+        int "Server task stack (bytes)"
+        range 2560 16384
+        default 4096
+        help
+            Saving runs your jcl-settings apply hook in this task.
+
+    config JCL_SETTINGS_WEB_SOCKETS
+        int "Open connections"
+        range 1 7
+        default 3
+        help
+            Each costs an lwIP socket. Browsers open several; the oldest is
+            closed when they're all in use.
+
+endmenu
