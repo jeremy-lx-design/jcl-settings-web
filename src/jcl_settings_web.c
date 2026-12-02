@@ -8,7 +8,6 @@
 #include "esp_log.h"
 #include "esp_rom_crc.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "jcl_esp_base.h"
@@ -33,8 +32,8 @@ extern const uint8_t k_page_end[] asm("_binary_index_html_gz_end");
 
 /*
  * Handlers run in the one httpd task, so these are its own. s_buf holds a
- * POST body or the response being built, never both. s_txn is shared with
- * the RPC task (settings.text), under s_txn_lock.
+ * POST body or the response being built, never both. Changes go through
+ * jcl-settings' shared transaction (the RPC task uses it too: settings.text).
  */
 static httpd_handle_t                s_server;
 static const jcl_settings_web_cfg_t *s_cfg;
@@ -42,9 +41,6 @@ static char                          s_etag[12];
 static char                          s_buf[CONFIG_JCL_SETTINGS_WEB_BUF + 1];
 static jw_t                          s_w;
 static httpd_req_t                  *s_req;
-static jcl_settings_txn_t            s_txn;
-static SemaphoreHandle_t             s_txn_lock;
-static StaticSemaphore_t             s_txn_lock_buf;
 static char                          s_err[96];
 
 /* ---- access ------------------------------------------------------ */
@@ -301,7 +297,7 @@ static esp_err_t get_remote(httpd_req_t *req, const char *id) {
         size_t      len;
         const char *err = jcl_peer_start(id, "settings.page", page_params, &off, 3000);
         if (err) {
-            snprintf(s_err, sizeof(s_err), "%s", err);
+            strlcpy(s_err, err, sizeof(s_err));
         } else if (jcl_peer_wait(&rsp, &len) != JCL_PEER_DONE) {
             snprintf(s_err, sizeof(s_err), "%.*s", (int)len, rsp);
             jcl_peer_end();
@@ -469,28 +465,28 @@ static esp_err_t h_set(httpd_req_t *req) {
         return e;
     }
 
-    xSemaphoreTake(s_txn_lock, portMAX_DELAY);
-    jcl_settings_begin(&s_txn);
+    jcl_settings_txn_t *t = jcl_settings_txn_take();
+    jcl_settings_begin(t);
     const char *p   = s_buf;
     const char *err = NULL;
     for (int i = 0; i < pairs && !err; i++) {
         const char          *v = pair_next(p);
         const jcl_setting_t *s = *p ? jcl_settings_find(p) : NULL;
         if (*p) {
-            err = !s || !jcl_settings_available(s)       ? "unknown setting"
-                  : !writable(s)                         ? "read-only without a web password"
-                  : !jcl_settings_set_text(&s_txn, s, v) ? s_txn.error
-                                                         : NULL;
+            err = !s || !jcl_settings_available(s)  ? "unknown setting"
+                  : !writable(s)                    ? "read-only without a web password"
+                  : !jcl_settings_set_text(t, s, v) ? t->error
+                                                    : NULL;
             if (err) snprintf(s_err, sizeof(s_err), "%.40s: %.50s", s ? s->label : p, err);
         }
         p = pair_next(v);
     }
     bool reboot = false;
-    if (!err && !jcl_settings_commit(&s_txn, JCL_SRC_WEB, &reboot)) {
-        snprintf(s_err, sizeof(s_err), "%s", s_txn.error ? s_txn.error : "Not saved");
+    if (!err && !jcl_settings_commit(t, JCL_SRC_WEB, &reboot)) {
+        strlcpy(s_err, t->error ? t->error : "Not saved", sizeof(s_err));
         err = s_err;
     }
-    xSemaphoreGive(s_txn_lock);
+    jcl_settings_txn_give();
     if (err) return fail(req, "400 Bad Request", s_err);
     httpd_resp_set_type(req, "application/json");
     esp_err_t e = httpd_resp_sendstr(req, reboot ? "{\"reboot\":true}" : "{\"reboot\":false}");
@@ -540,8 +536,8 @@ static bool m_page(jcl_rpc_ctx_t *ctx, const jr_t *r, int p, jw_t *w) {
 static bool m_text(jcl_rpc_ctx_t *ctx, const jr_t *r, int p, jw_t *w) {
     static char err[96]; /* RPC task only */
     if (p < 0 || !jr_is_obj(r, p)) RPC_FAIL(JCL_RPC_ERR_PARAM, "object expected");
-    xSemaphoreTake(s_txn_lock, portMAX_DELAY);
-    jcl_settings_begin(&s_txn);
+    jcl_settings_txn_t *t = jcl_settings_txn_take();
+    jcl_settings_begin(t);
     bool ok = true;
     for (int k = p + 1, n = 0; ok && n < r->t[p].size; n++) {
         char                 key[40], val[256];
@@ -552,19 +548,19 @@ static bool m_text(jcl_rpc_ctx_t *ctx, const jr_t *r, int p, jw_t *w) {
             snprintf(err, sizeof(err), "text values expected");
         } else if (!(s = jcl_settings_find(key)) || !jcl_settings_available(s)) {
             snprintf(err, sizeof(err), "%.30s: unknown setting", key);
-        } else if (!jcl_settings_set_text(&s_txn, s, val)) {
-            snprintf(err, sizeof(err), "%.40s: %.50s", s->label, s_txn.error);
+        } else if (!jcl_settings_set_text(t, s, val)) {
+            snprintf(err, sizeof(err), "%.40s: %.50s", s->label, t->error);
         } else {
             ok = true;
         }
         k = jr_skip(r, v);
     }
     bool reboot = false;
-    if (ok && !jcl_settings_commit(&s_txn, JCL_SRC_PEER, &reboot)) {
-        snprintf(err, sizeof(err), "%s", s_txn.error ? s_txn.error : "Not saved");
+    if (ok && !jcl_settings_commit(t, JCL_SRC_PEER, &reboot)) {
+        strlcpy(err, t->error ? t->error : "Not saved", sizeof(err));
         ok = false;
     }
-    xSemaphoreGive(s_txn_lock);
+    jcl_settings_txn_give();
     if (!ok) RPC_FAIL(JCL_RPC_ERR_PARAM, err);
     ctx->reboot = reboot;
     jw_kbool(w, "reboot", reboot);
@@ -576,13 +572,8 @@ static const jcl_rpc_method_t k_methods[] = {
     {"settings.text", true, m_text},
 };
 
-static void init_once(void) {
-    if (!s_txn_lock) s_txn_lock = xSemaphoreCreateMutexStatic(&s_txn_lock_buf);
-}
-
 void jcl_settings_web_register_rpc(const jcl_settings_web_cfg_t *cfg) {
     s_cfg = cfg;
-    init_once();
     jcl_rpc_register(k_methods, sizeof(k_methods) / sizeof(k_methods[0]));
 }
 
@@ -591,7 +582,6 @@ void jcl_settings_web_register_rpc(const jcl_settings_web_cfg_t *cfg) {
 bool jcl_settings_web_start(const jcl_settings_web_cfg_t *cfg) {
     if (s_server) return true;
     s_cfg = cfg;
-    init_once();
     snprintf(s_etag, sizeof(s_etag), "\"%08lx\"",
              (unsigned long)esp_rom_crc32_le(0, k_page, (uint32_t)(k_page_end - k_page)));
 
