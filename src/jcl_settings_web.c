@@ -38,7 +38,7 @@ extern const uint8_t k_page_end[] asm("_binary_index_html_gz_end");
 static httpd_handle_t                s_server;
 static const jcl_settings_web_cfg_t *s_cfg;
 static char                          s_etag[12];
-static char                          s_buf[CONFIG_JCL_SETTINGS_WEB_BUF + 1];
+static char                          s_buf[JCL_SETTINGS_WEB_BUF + 1];
 static jw_t                          s_w;
 static httpd_req_t                  *s_req;
 static char                          s_err[96];
@@ -230,7 +230,7 @@ static esp_err_t get_local(httpd_req_t *req) {
             ok             = flush();
             if (ok) put_setting(&s_w, s, writable(s), false);
             if (ok && jw_failed(&s_w)) {
-                ESP_LOGE(TAG, "%s doesn't fit in CONFIG_JCL_SETTINGS_WEB_BUF", s->key);
+                ESP_LOGE(TAG, "%s doesn't fit in JCL_SETTINGS_WEB_BUF", s->key);
                 ok = false;
             }
         }
@@ -435,7 +435,7 @@ static esp_err_t h_set(httpd_req_t *req) {
     char id[13];
     if (!authorized(req) || !target(req, id)) return ESP_OK;
     if (!httpd_req_get_hdr_value_len(req, "X-Jcl")) return fail(req, "403 Forbidden", "X-Jcl header expected");
-    if (req->content_len > CONFIG_JCL_SETTINGS_WEB_BUF) {
+    if (req->content_len > JCL_SETTINGS_WEB_BUF) {
         return fail(req, "413 Payload Too Large", "Too many changes at once");
     }
     size_t n = 0;
@@ -588,9 +588,9 @@ bool jcl_settings_web_start(const jcl_settings_web_cfg_t *cfg) {
     httpd_config_t c   = HTTPD_DEFAULT_CONFIG();
     c.server_port      = cfg->port ? cfg->port : 80;
     c.ctrl_port        = c.server_port + 32000; /* default 32768 clashes with a second server */
-    c.stack_size       = CONFIG_JCL_SETTINGS_WEB_STACK;
+    c.stack_size       = JCL_SETTINGS_WEB_STACK;
     c.task_priority    = 3;
-    c.max_open_sockets = CONFIG_JCL_SETTINGS_WEB_SOCKETS;
+    c.max_open_sockets = JCL_SETTINGS_WEB_SOCKETS;
     c.max_uri_handlers = 4;
     c.backlog_conn     = 2;
     c.lru_purge_enable = true;

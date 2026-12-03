@@ -28,6 +28,31 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#if defined(__has_include)
+#if __has_include("jcl_config.h") /* the project's overrides */
+#include "jcl_config.h"
+#endif
+#endif
+
+/* Overridable in the project's jcl_config.h. */
+/*
+ * One static buffer for a POST body (all changes sent at once) and for
+ * building responses (sent in chunks). One setting, with its value and option
+ * names, must fit. 256..8192.
+ */
+#ifndef JCL_SETTINGS_WEB_BUF
+#define JCL_SETTINGS_WEB_BUF 1024
+#endif
+/* Server task stack: saving runs your jcl-settings apply hook in this task. */
+#ifndef JCL_SETTINGS_WEB_STACK
+#define JCL_SETTINGS_WEB_STACK 4096 /* bytes */
+#endif
+/* Open connections, 1..7. Each costs an lwIP socket; browsers open several
+ * and the oldest is closed when they're all in use. */
+#ifndef JCL_SETTINGS_WEB_SOCKETS
+#define JCL_SETTINGS_WEB_SOCKETS 3
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

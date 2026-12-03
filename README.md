@@ -6,7 +6,7 @@ Point a browser at the device and get every setting, grouped and labelled: toggl
 
 **Every node from any node.** With a password set, the page has a node switcher listing the other devices of the same system (jcl-devrpc adoption, over the jcl-esp-connect MQTT session). Pick one and its page is relayed: the node you're connected to fetches the other's settings page by page and sends your changes as signed RPC (`settings.page`, `settings.text`), so nothing about the others is kept in memory. `#<node id>` in the URL opens that node directly.
 
-Made to be light on the device: the page is one 5 KB gzipped file served from flash, settings are streamed in chunks from one static buffer, and nothing is allocated after start. Static RAM is about 2 KB, plus the esp_http_server task and sockets (see Kconfig), plus about 3.8 KB in jcl_peers for reaching other nodes.
+Made to be light on the device: the page is one 5 KB gzipped file served from flash, settings are streamed in chunks from one static buffer, and nothing is allocated after start. Static RAM is about 2 KB, plus the esp_http_server task and sockets (sizes in jcl_settings_web.h, overridable in your jcl_config.h), plus about 3.8 KB in jcl_peers for reaching other nodes.
 
 Part of the jcl libraries (category: Device management). Built for [ble-tracking](https://github.com/jeremy-lx-design/ble-tracking).
 
@@ -62,6 +62,10 @@ git submodule add https://github.com/jeremy-lx-design/jcl-settings-web libs/jcl-
 
 ESP-IDF: add the folder to `EXTRA_COMPONENT_DIRS` in your project's CMakeLists.txt and
 `REQUIRES jcl-settings-web` in your component.
+
+Build-time sizes (`JCL_SETTINGS_WEB_BUF`, `JCL_SETTINGS_WEB_STACK`, `JCL_SETTINGS_WEB_SOCKETS`) have defaults in the headers. To change them, put
+a `jcl_config.h` on your include path; every jcl header reads it first. ESP-IDF:
+`idf_build_set_property(INCLUDE_DIRECTORIES <dir> APPEND)` before `project()`.
 
 ## License
 
